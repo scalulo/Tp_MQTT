@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.net.Socket;
+import java.net.UnknownHostException;
 import java.security.*;
 import java.util.Scanner;
 
@@ -16,19 +17,35 @@ public class Cliente {
     public static void main(String[] args) {
         try (Scanner scanner = new Scanner(System.in)) {
 
-            // 1. Conectar al socket
-            System.out.print("Ingrese la IP del broker: ");
-            String ip = scanner.nextLine();
-            Socket socket = new Socket(ip, 9090);
-            PrintWriter escritor = new PrintWriter(socket.getOutputStream(), true);
-            BufferedReader lector = new BufferedReader(new InputStreamReader(socket.getInputStream()));
+            Socket socket = null;
+            PrintWriter escritor = null;
+            BufferedReader lector = null;
 
-            // 2. Generar claves del cliente
+            while (true) {
+                System.out.print("Ingrese la IP del broker: ");
+                String ip = scanner.nextLine();
+
+                try {
+
+
+                     socket = new Socket(ip, 9090);
+                     escritor = new PrintWriter(socket.getOutputStream(), true);
+                     lector = new BufferedReader(new InputStreamReader(socket.getInputStream()));
+
+                    System.out.println("¡Conexión exitosa al broker!");
+                    break;
+                }catch (UnknownHostException e) {
+                    System.out.println("\n[ERROR] IP o Host desconocido. Verifique la IP e intente nuevamente.\n");
+                }catch (IOException e) {
+                    System.out.println("\n[ERROR] No se pudo conectar a " + ip + ". Verifique que el broker esté encendido.\n");
+                }
+            }
+
             KeyPair parCliente = GestorCriptografia.generarClavesRSA(); // <-- USO
             PrivateKey clavePrivadaCliente = parCliente.getPrivate();
             PublicKey clavePublicaCliente = parCliente.getPublic();
 
-            // --- 3. Handshake Criptográfico ---
+            //  Handshake Criptográfico
 
             // Recibir clave pública del broker
             byte[] bytesBroker = GestorCriptografia.decodificarBase64(lector.readLine()); // <-- USO
@@ -37,7 +54,6 @@ public class Cliente {
             // Generar clave de sesión AES
             SecretKey claveSesionAES = GestorCriptografia.generarClaveAES(); // <-- USO
 
-            // Enviar nombre
             System.out.print(" Ingrese su nombre: ");
             String nombre = scanner.nextLine();
             escritor.println(nombre);
@@ -49,28 +65,32 @@ public class Cliente {
             byte[] claveSesionCifrada = GestorCriptografia.cifrarRSA(claveSesionAES.getEncoded(), clavePublicaBroker); // <-- USO
             escritor.println(GestorCriptografia.codificarBase64(claveSesionCifrada)); // <-- USO
 
+            final BufferedReader lectorFinal = lector;
+            final SecretKey claveFinalAES = claveSesionAES;
+
             // --- 4. Iniciar Hilo Receptor ---
             Thread hiloReceptor = new Thread(new Runnable() {
                 @Override
                 public void run() {
                     try {
                         String lineaCifrada;
-                        while ((lineaCifrada = lector.readLine()) != null) {
-                            String mensajePlano = GestorCriptografia.descifrarAES(lineaCifrada, claveSesionAES); // <-- USO
+                        // Usamos las variables finales
+                        while ((lineaCifrada = lectorFinal.readLine()) != null) {
+                            String mensajePlano = GestorCriptografia.descifrarAES(lineaCifrada, claveFinalAES); // <-- USO
                             System.out.println("\n" + mensajePlano);
                             System.out.print("- "); // Vuelve a mostrar el prompt
                         }
                     } catch (IOException e) {
-                        System.out.println("\nConexión cerrada.");
+                        System.out.println("Conexión cerrada.");
                     } catch (Exception e) {
-                        System.out.println("\nError al descifrar: " + e.getMessage());
+                        System.out.println("Error al descifrar: " + e.getMessage());
                     }
                 }
             });
             hiloReceptor.start();
 
             // --- 5. Bucle Principal de Comandos ---
-            System.out.println("\n--- Comandos ---");
+            System.out.println("--- Comandos ---");
             System.out.println("  SUB  <topico>  →  Suscribirse");
             System.out.println("  DSUB <topico>  →  Desuscribirse");
             System.out.println("  PUB  <topico> <mensaje>  →  Publicar");

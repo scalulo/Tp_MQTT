@@ -34,7 +34,7 @@ public class Broker {
         clavePublicaBroker = par.getPublic();
 
         ServerSocket serverSocket = new ServerSocket(PUERTO);
-        System.out.println("✅ Broker MQTT iniciado en puerto " + PUERTO);
+        System.out.println(" Broker MQTT iniciado en puerto " + PUERTO);
 
         while (true) {
             Socket socketCliente = serverSocket.accept();
@@ -53,7 +53,7 @@ public class Broker {
      * Gestiona el ciclo de vida completo de UN cliente.
      */
     private static void manejarCliente(Socket socket) {
-        ClienteInfo clienteInfo = null; // <-- Corregido
+        ClienteInfo clienteInfo = null;
         try (
                 BufferedReader lector = new BufferedReader(new InputStreamReader(socket.getInputStream()));
                 PrintWriter escritor = new PrintWriter(socket.getOutputStream(), true)
@@ -68,13 +68,14 @@ public class Broker {
             byte[] claveSesionBytes = GestorCriptografia.descifrarRSA(claveSesionCifrada, clavePrivadaBroker);
             SecretKey claveSesionAES = GestorCriptografia.reconstruirClaveAES(claveSesionBytes);
 
+
+
             // Guardar la información del cliente
             clienteInfo = new ClienteInfo(nombre, escritor, claveSesionAES); // <-- Corregido
             clientes.put(nombre, clienteInfo);
             clavesPublicasClientes.put(nombre, clavePublicaCliente);
             System.out.println("Cliente conectado: " + nombre + " (Sesión AES establecida)");
 
-            // --- 2. Procesar Comandos ---
             String lineaCifrada;
             while ((lineaCifrada = lector.readLine()) != null) {
                 String comandoPlano = GestorCriptografia.descifrarAES(lineaCifrada, claveSesionAES);
@@ -86,57 +87,61 @@ public class Broker {
             }
 
         } catch (Exception e) {
-            System.out.println("Error con cliente " + (clienteInfo != null ? clienteInfo.getNombre() : "") + ": " + e.getMessage()); // <-- Corregido
-        } finally {
-            // --- 3. Limpiar y Desconectar ---
-            if (clienteInfo != null) {
-                clientes.remove(clienteInfo.getNombre()); // <-- Corregido
-                clavesPublicasClientes.remove(clienteInfo.getNombre()); // <-- Corregido
-                System.out.println("Cliente desconectado: " + clienteInfo.getNombre()); // <-- Corregido
+            System.out.println("Error con cliente " + (clienteInfo != null ? clienteInfo.getNombre() : "") + ": " + e.getMessage());
+        }
+
+        if (clienteInfo != null) {
+            clientes.remove(clienteInfo.getNombre());
+            clavesPublicasClientes.remove(clienteInfo.getNombre());
+            System.out.println("Cliente desconectado: " + clienteInfo.getNombre());
+        }
+        try {
+            if (socket != null && !socket.isClosed()) {
+                socket.close();
             }
-            try {
-                if (socket != null && !socket.isClosed()) {
-                    socket.close();
-                }
-            } catch (IOException e) { /* Ignorar error al cerrar */ }
+        } catch (IOException e) {
+            System.out.println("Error al cerrar socket: " + e.getMessage());
         }
     }
 
-    /**
-     * Analiza un comando en texto plano y ejecuta la acción correspondiente.
-     */
-    private static void procesarComando(ClienteInfo cliente, String comandoPlano) throws Exception { // <-- Corregido
+
+
+    private static void procesarComando(ClienteInfo cliente, String comandoPlano) throws Exception {
         String[] partes = comandoPlano.split(" ", 3);
         String accion = partes[0].toUpperCase();
 
         switch (accion) {
             case "SUB":
                 if (partes.length < 2) {
+                    enviarErrorAlCliente(cliente, "Formato incorrecto. Uso: SUB <topico>");
                     return;
                 }
 
                 String topicoSub = partes[1].trim();
 
                 if(cliente.getTopicos().contains(topicoSub)){
+                    enviarErrorAlCliente(cliente, "Ya estabas suscripto a " + topicoSub);
                     System.out.println(cliente.getNombre() +" ya esta suscripto a este topico (" +topicoSub+ ").");
                     return;
                 }
 
                 cliente.suscribir(topicoSub);
-                System.out.println(cliente.getNombre() + " se suscribió a: " + topicoSub); // <-- Corregido
+                System.out.println(cliente.getNombre() + " se suscribió a: " + topicoSub);
                 break;
 
             case "DSUB":
                 String topicoDsub = partes[1].trim();
                 if (partes.length < 2){
-                    return;
+
+                    enviarErrorAlCliente(cliente, "Formato incorrecto. Uso: DSUB <topico>"); return;
                 }
                 if(!cliente.getTopicos().contains(topicoDsub)){
                     System.out.println(cliente.getNombre() +" no esta suscripto a este topico (" + topicoDsub+").");
+                    enviarErrorAlCliente(cliente, "no estabas suscripto a " + topicoDsub);
                     return;
                 }
                 cliente.desuscribir(topicoDsub);
-                System.out.println(cliente.getNombre() + " se desuscribió de: " + topicoDsub); // <-- Corregido
+                System.out.println(cliente.getNombre() + " se desuscribió de: " + topicoDsub);
                 break;
 
             case "PUB":
@@ -146,19 +151,19 @@ public class Broker {
                 String mensaje = datos[0];
                 String firmaB64 = datos[1];
 
-                PublicKey claveEmisor = clavesPublicasClientes.get(cliente.getNombre()); // <-- Corregido
+                PublicKey claveEmisor = clavesPublicasClientes.get(cliente.getNombre());
                 if (!GestorCriptografia.verificarFirma(mensaje, firmaB64, claveEmisor)) {
-                    System.out.println("⚠ Firma digital inválida de " + cliente.getNombre()); // <-- Corregido
+                    System.out.println(" Firma digital inválida de " + cliente.getNombre());
                     return;
                 }
 
-                System.out.println(cliente.getNombre() + " publicó en " + topicoPub + ": " + mensaje + " (Firma Verificada ✅)"); // <-- Corregido
+                System.out.println(cliente.getNombre() + " publicó en " + topicoPub + ": " + mensaje + " (Firma Verificada ✅)");
 
-                String mensajeParaSuscriptor = "[" + topicoPub + "] " + cliente.getNombre() + ": " + mensaje; // <-- Corregido
-                for (ClienteInfo suscriptor : clientes.values()) { // <-- Corregido
-                    if (suscriptor.getTopicos().contains(topicoPub)) { // <-- Corregido
-                        String msgCifrado = GestorCriptografia.cifrarAES(mensajeParaSuscriptor, suscriptor.getClaveSesionAES()); // <-- Corregido
-                        suscriptor.getOut().println(msgCifrado); // <-- Corregido
+                String mensajeParaSuscriptor = "[" + topicoPub + "] " + cliente.getNombre() + ": " + mensaje;
+                for (ClienteInfo suscriptor : clientes.values()) {
+                    if (suscriptor.getTopicos().contains(topicoPub)) {
+                        String msgCifrado = GestorCriptografia.cifrarAES(mensajeParaSuscriptor, suscriptor.getClaveSesionAES());
+                        suscriptor.getOut().println(msgCifrado);
                     }
                 }
                 break;
@@ -166,5 +171,11 @@ public class Broker {
             default:
                 System.out.println(" Comando inválido: " + comandoPlano);
         }
+    }
+
+    private static void enviarErrorAlCliente(ClienteInfo cliente, String mensajeError) throws Exception {
+        String mensaje = "[Error] " + mensajeError;
+        String msgCifrado = GestorCriptografia.cifrarAES(mensaje, cliente.getClaveSesionAES());
+        cliente.getOut().println(msgCifrado);
     }
 }
